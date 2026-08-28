@@ -5,7 +5,7 @@ $script:utf8     = New-Object System.Text.UTF8Encoding $false
 
 # Email настройки
 $script:SmtpServer = "smtp.beget.com"
-$script:SmtpPort   = 465
+$script:SmtpPort   = 25
 $script:SmtpFrom   = "scan@chelza.ru"
 $script:SmtpTo     = "info224032@mail.ru"
 $script:SmtpUser   = "scan@chelza.ru"
@@ -24,7 +24,7 @@ function Send-Tg($text) {
 function Send-Email($subject, $body) {
     try {
         $smtp = New-Object System.Net.Mail.SmtpClient($script:SmtpServer, $script:SmtpPort)
-        $smtp.EnableSsl = $true
+        $smtp.EnableSsl = $false
         $smtp.Credentials = New-Object System.Net.NetworkCredential($script:SmtpUser, $script:SmtpPass)
 
         $mail = New-Object System.Net.Mail.MailMessage
