@@ -10,11 +10,10 @@ $script:SmtpUser   = "scan@chelza.ru"
 $script:SmtpPass   = "cX5g5BO*F&t3"
 $script:Smartctl   = "C:\Program Files\smartmontools\bin\smartctl.exe"
 
-# Пороговые значения
-$TempWarning    = 50
-$TempCritical   = 60
-$WearWarning    = 20  # осталось менее 20%
-$WearCritical   = 10  # осталось менее 10%
+$TempWarning  = 50
+$TempCritical = 60
+$WearWarning  = 20
+$WearCritical = 10
 
 function Send-Tg($text) {
     try {
@@ -40,53 +39,54 @@ function Send-Email($subject, $body) {
     } catch { Write-Host "Email error: $_" }
 }
 
+# Получить VALUE (4-е числовое поле) из строки SMART
 function Get-SmartValue($lines, $id) {
     $line = $lines | Where-Object { $_ -match "^\s*$id\s" } | Select-Object -First 1
-    if ($line -match "(\d+)$") { return [int]$matches[1] }
+    if ($line -match "^\s*\d+\s+\S+\s+\S+\s+(\d+)") { return [int]$matches[1] }
     return $null
 }
 
-function Get-SmartText($lines, $pattern) {
-    $line = $lines | Where-Object { $_ -match $pattern } | Select-Object -First 1
-    return $line
+# Получить RAW (последнее поле) из строки SMART
+function Get-SmartRaw($lines, $id) {
+    $line = $lines | Where-Object { $_ -match "^\s*$id\s" } | Select-Object -First 1
+    if ($line -match "(\d+)\s*$") { return [int]$matches[1] }
+    return $null
 }
 
-$devices = @("/dev/sda", "/dev/sdb", "/dev/sdc")
-$alerts  = @()
-$report  = @()
+$devices  = @("/dev/sda", "/dev/sdb", "/dev/sdc")
+$alerts   = @()
+$report   = @()
 $hasAlert = $false
-$date = (Get-Date).ToString("dd.MM.yyyy HH:mm")
+$date     = (Get-Date).ToString("dd.MM.yyyy HH:mm")
 
 foreach ($dev in $devices) {
     $raw = & $script:Smartctl -a $dev 2>$null
     if (-not $raw) { continue }
 
-    $model    = ($raw | Select-String "Device Model" | Select-Object -First 1) -replace ".*:\s*",""
-    $health   = if ($raw | Select-String "PASSED") { "PASSED" } else { "FAILED" }
-    $hours    = Get-SmartValue $raw "9"
-    $temp     = Get-SmartValue $raw "194"
-    if (-not $temp) { $temp = Get-SmartValue $raw "190" }
-    $wear177  = Get-SmartValue $raw "177"  # Samsung Wear_Leveling_Count (значение = остаток%)
-    $wear231  = Get-SmartValue $raw "231"  # Kingston SSD_Life_Left
-    $realloc  = Get-SmartValue $raw "5"
+    $model   = ($raw | Select-String "Device Model" | Select-Object -First 1) -replace ".*:\s*",""
+    $health  = if ($raw | Select-String "PASSED") { "PASSED" } else { "FAILED" }
+    $hours   = Get-SmartRaw $raw "9"
+    $temp    = Get-SmartRaw $raw "194"
+    if (-not $temp) { $temp = Get-SmartRaw $raw "190" }
+    $realloc = Get-SmartRaw $raw "5"
 
-    # Определяем износ
+    # Износ: Samsung 177 — берём VALUE; Kingston 231 — берём RAW
     $wearLeft = $null
-    if ($wear177) { $wearLeft = $wear177 }
-    elseif ($wear231) { $wearLeft = $wear231 }
+    $wear177value = Get-SmartValue $raw "177"
+    $wear231raw   = Get-SmartRaw   $raw "231"
+    if ($wear177value -ne $null) { $wearLeft = $wear177value }
+    elseif ($wear231raw -ne $null) { $wearLeft = $wear231raw }
 
-    $years = [math]::Round($hours / 8760, 1)
+    $years      = [math]::Round($hours / 8760, 1)
     $diskAlerts = @()
-    $status = "OK"
+    $status     = "OK"
 
-    # Проверка здоровья
     if ($health -ne "PASSED") {
         $diskAlerts += "HEALTH: $health"
         $hasAlert = $true
         $status = "КРИТИЧНО"
     }
 
-    # Проверка температуры
     if ($temp -ge $TempCritical) {
         $diskAlerts += "КРИТИЧЕСКАЯ ТЕМПЕРАТУРА: ${temp}C"
         $hasAlert = $true
@@ -97,7 +97,6 @@ foreach ($dev in $devices) {
         if ($status -eq "OK") { $status = "ВНИМАНИЕ" }
     }
 
-    # Проверка износа
     if ($wearLeft -ne $null) {
         if ($wearLeft -le $WearCritical) {
             $diskAlerts += "КРИТИЧЕСКИЙ ИЗНОС: осталось ${wearLeft}%"
@@ -110,15 +109,14 @@ foreach ($dev in $devices) {
         }
     }
 
-    # Переназначенные сектора
     if ($realloc -gt 0) {
         $diskAlerts += "Переназначенных секторов: $realloc"
         $hasAlert = $true
         if ($status -eq "OK") { $status = "ВНИМАНИЕ" }
     }
 
-    $tempStr = if ($temp) { "${temp}C" } else { "н/д" }
-    $wearStr = if ($wearLeft -ne $null) { "осталось ${wearLeft}%" } else { "н/д" }
+    $tempStr = if ($temp) { "${temp}C" } else { "n/a" }
+    $wearStr = if ($wearLeft -ne $null) { "осталось ${wearLeft}%" } else { "n/a" }
 
     $report += "$model ($dev)"
     $report += "  Статус: $health | $status"
